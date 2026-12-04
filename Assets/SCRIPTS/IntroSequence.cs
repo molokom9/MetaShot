@@ -18,6 +18,13 @@ public class IntroSequence : MonoBehaviour
     [SerializeField] private float slideOffset = 800f;
     [SerializeField] private float blinkInterval = 0.5f;
 
+    [Header("8-битное покачивание персонажей")]
+    [Tooltip("Амплитуда покачивания по Y (в UI-единицах).")]
+    [SerializeField] private float bobAmplitude = 24f;
+    [Tooltip("Интервал между переключениями позиции (0.15–0.3 — типичный 8-бит).")]
+    [Min(0.01f)]
+    [SerializeField] private float bobInterval = 0.22f;
+
     [Header("Аудио")]
     [Tooltip("Фоновая музыка. Играет с заставки и не останавливается после интро.")]
     [SerializeField] private AudioSource splashMusic;
@@ -26,7 +33,7 @@ public class IntroSequence : MonoBehaviour
     [Range(0f, 1f)]
     [SerializeField] private float pressSoundVolume = 0.8f;
 
-    [Header("Настройки")]
+    [Header("Настройки интро")]
     [SerializeField] private float initialBlackHold = 1f;
     [SerializeField] private float fadeInSpeed = 0.6f;
     [SerializeField] private float warningHold = 4f;
@@ -35,16 +42,40 @@ public class IntroSequence : MonoBehaviour
     [SerializeField] private float splashInputDelay = 1f;
     [SerializeField] private float fastFadeOut = 0.3f;
 
+    [Header("Idle-заставка «Нажмите для продолжения»")]
+    [Tooltip("Секунды бездействия в меню до показа заставки. 0 = выключено.")]
+    [Min(0f)]
+    [SerializeField] private float idleTimeout = 60f;
+    [SerializeField] private float idleFadeInDuration = 0.6f;
+    [SerializeField] private float idleFadeOutDuration = 0.3f;
+    [Tooltip("Пауза после появления, перед тем как принимать нажатие (анти-дребезг).")]
+    [Min(0f)]
+    [SerializeField] private float idleInputCooldown = 0.15f;
+    [Tooltip("Выезжать ли персонажам при повторном показе (как в интро).")]
+    [SerializeField] private bool idleSplashSlideIn = false;
+
     private bool anyKeyPressed;
     private bool inputEnabled;
-    private bool skipWarningPressed;   // флаг пропуска дисклеймера
+    private bool skipWarningPressed;
     private Coroutine blinkRoutine;
+    private Coroutine charLeftRoutine;
+    private Coroutine charRightRoutine;
+    private Coroutine idleWatchRoutine;
+
+    private Vector2 leftBasePos;
+    private Vector2 rightBasePos;
+
+    private Vector3 lastMousePos;
+    private bool hasLastMousePos;
 
     private void Awake()
     {
         if (blackPanel) blackPanel.gameObject.SetActive(false);
         if (warningPanel) warningPanel.gameObject.SetActive(false);
         if (splashPanel) splashPanel.gameObject.SetActive(false);
+
+        if (imageFromLeft) leftBasePos = imageFromLeft.anchoredPosition;
+        if (imageFromRight) rightBasePos = imageFromRight.anchoredPosition;
 
         if (splashMusic)
         {
@@ -66,10 +97,9 @@ public class IntroSequence : MonoBehaviour
 
     private void Update()
     {
-        // Пропуск дисклеймера по Escape / Space / Enter
         if (!skipWarningPressed && warningPanel != null
             && warningPanel.gameObject.activeInHierarchy
-            && warningPanel.alpha > 0.05f) // только когда реально виден
+            && warningPanel.alpha > 0.05f)
         {
             if (Input.GetKeyDown(KeyCode.Escape)
                 || Input.GetKeyDown(KeyCode.Space)
@@ -80,10 +110,12 @@ public class IntroSequence : MonoBehaviour
             }
         }
 
-        // Нажатие для заставки — только когда ввод разрешён
         if (inputEnabled && Input.anyKeyDown) anyKeyPressed = true;
     }
 
+    // ============================================================
+    // INTRO
+    // ============================================================
     private IEnumerator PlayIntro()
     {
         // 1. Чёрный экран
@@ -112,25 +144,20 @@ public class IntroSequence : MonoBehaviour
         }
         skipWarningPressed = false;
 
-        // 4. Заставка + музыка + выезд картинок
+        // 4. Заставка + музыка
         if (splashPanel)
         {
             splashPanel.gameObject.SetActive(true);
             splashPanel.alpha = 1f;
+            splashPanel.blocksRaycasts = true;
+            splashPanel.interactable = true;
         }
 
-        // Музыка стартует и БОЛЬШЕ НЕ ОСТАНАВЛИВАЕТСЯ — продолжит играть в меню
         if (splashMusic && splashMusic.clip != null && !splashMusic.isPlaying)
             splashMusic.Play();
 
-        // Картинки за кадром
-        Vector2 rightTarget = Vector2.zero;
-        Vector2 leftTarget = Vector2.zero;
-        if (imageFromRight) { rightTarget = imageFromRight.anchoredPosition; imageFromRight.anchoredPosition = rightTarget + new Vector2(slideOffset, 0f); }
-        if (imageFromLeft) { leftTarget = imageFromLeft.anchoredPosition; imageFromLeft.anchoredPosition = leftTarget + new Vector2(-slideOffset, 0f); }
-
-        if (imageFromRight) StartCoroutine(SlideIn(imageFromRight, rightTarget, +1f, slideDuration));
-        if (imageFromLeft) StartCoroutine(SlideIn(imageFromLeft, leftTarget, -1f, slideDuration));
+        // Персонажи выезжают и покачиваются
+        StartCharacters(slideIn: true);
 
         if (blinkText)
         {
@@ -163,31 +190,184 @@ public class IntroSequence : MonoBehaviour
             pressSound.PlayOneShot(pressSound.clip, pressSoundVolume);
 
         // 8. Финальное затухание
+        StopCharacters();
         if (blinkRoutine != null) { StopCoroutine(blinkRoutine); blinkRoutine = null; }
         yield return Fade(splashPanel, 1f, 0f, fastFadeOut);
 
         // 9. Выключаем панели. Музыку НЕ трогаем — она уходит в меню.
-        if (splashPanel) splashPanel.gameObject.SetActive(false);
+        if (splashPanel)
+        {
+            splashPanel.gameObject.SetActive(false);
+            splashPanel.blocksRaycasts = false;
+            splashPanel.interactable = false;
+        }
         if (blackPanel) blackPanel.gameObject.SetActive(false);
         if (warningPanel) warningPanel.gameObject.SetActive(false);
+
+        // 10. Старт слежения за бездействием в меню
+        if (idleTimeout > 0f)
+            idleWatchRoutine = StartCoroutine(IdleWatchRoutine());
     }
 
-    private IEnumerator SlideIn(RectTransform rt, Vector2 target, float dir, float duration)
+    // ============================================================
+    // IDLE (бездействие в меню)
+    // ============================================================
+    private IEnumerator IdleWatchRoutine()
     {
-        if (rt == null) yield break;
-        Vector2 start = target + new Vector2(slideOffset * dir, 0f);
-        float time = 0f;
-        while (time < duration)
+        float idleTime = 0f;
+        while (true)
         {
-            time += Time.unscaledDeltaTime;
-            float k = Mathf.Clamp01(time / duration);
-            k = 1f - (1f - k) * (1f - k);
-            rt.anchoredPosition = Vector2.LerpUnclamped(start, target, k);
+            if (AnyUserInput())
+                idleTime = 0f;
+            else
+                idleTime += Time.unscaledDeltaTime;
+
+            if (idleTime >= idleTimeout)
+            {
+                idleTime = 0f;
+                yield return ShowIdleSplash();
+            }
+
             yield return null;
         }
-        rt.anchoredPosition = target;
     }
 
+    private IEnumerator ShowIdleSplash()
+    {
+        if (splashPanel == null) yield break;
+
+        // Показываем панель (плавно)
+        splashPanel.gameObject.SetActive(true);
+        splashPanel.alpha = 0f;
+        splashPanel.blocksRaycasts = true;
+        splashPanel.interactable = true;
+
+        if (blinkText)
+        {
+            blinkText.gameObject.SetActive(true);
+            blinkRoutine = StartCoroutine(BlinkRoutine());
+        }
+
+        // Покачивание (опционально — с выездом)
+        StartCharacters(slideIn: idleSplashSlideIn);
+
+        // Плавное появление
+        yield return Fade(splashPanel, 0f, 1f, idleFadeInDuration);
+
+        // Анти-дребезг: чтобы нажатие не сработало мгновенно
+        float cd = idleInputCooldown;
+        while (cd > 0f)
+        {
+            cd -= Time.unscaledDeltaTime;
+            yield return null;
+        }
+
+        // Ждём любое нажатие
+        yield return new WaitUntil(AnyUserInput);
+
+        if (pressSound && pressSound.clip != null)
+            pressSound.PlayOneShot(pressSound.clip, pressSoundVolume);
+
+        // Останавливаем анимации
+        StopCharacters();
+        if (blinkRoutine != null) { StopCoroutine(blinkRoutine); blinkRoutine = null; }
+
+        // Плавное исчезновение
+        yield return Fade(splashPanel, 1f, 0f, idleFadeOutDuration);
+
+        splashPanel.blocksRaycasts = false;
+        splashPanel.interactable = false;
+        splashPanel.gameObject.SetActive(false);
+
+        // Возвращаем персонажей на базовые позиции
+        if (imageFromLeft) imageFromLeft.anchoredPosition = leftBasePos;
+        if (imageFromRight) imageFromRight.anchoredPosition = rightBasePos;
+    }
+
+    /// <summary>Есть ли любой ввод: клавиша, кнопка мыши, движение мыши, скролл, тач.</summary>
+    private bool AnyUserInput()
+    {
+        if (Input.anyKeyDown) return true;
+        if (Input.touchCount > 0) return true;
+        if (Input.mouseScrollDelta.sqrMagnitude > 0.0001f) return true;
+
+        Vector3 mp = Input.mousePosition;
+        bool moved = false;
+        if (hasLastMousePos)
+        {
+            // Любое движение мыши (чуть больше 0.3 пикселя), но игнорируем микродрожание
+            if ((mp - lastMousePos).sqrMagnitude > 0.1f) moved = true;
+        }
+        lastMousePos = mp;
+        hasLastMousePos = true;
+        return moved;
+    }
+
+    // ============================================================
+    // Персонажи: выезд + 8-битное покачивание
+    // ============================================================
+    private void StartCharacters(bool slideIn)
+    {
+        StopCharacters();
+
+        // Разные начальные фазы -> анти-фаза (противостояние):
+        // когда один вверху — второй внизу.
+        if (imageFromRight)
+            charRightRoutine = StartCoroutine(CharacterRoutine(imageFromRight, rightBasePos, +1f, 0f, slideIn));
+        if (imageFromLeft)
+            charLeftRoutine = StartCoroutine(CharacterRoutine(imageFromLeft, leftBasePos, -1f, bobInterval, slideIn));
+    }
+
+    private void StopCharacters()
+    {
+        if (charLeftRoutine != null) { StopCoroutine(charLeftRoutine); charLeftRoutine = null; }
+        if (charRightRoutine != null) { StopCoroutine(charRightRoutine); charRightRoutine = null; }
+    }
+
+    private IEnumerator CharacterRoutine(RectTransform rt, Vector2 basePos, float slideDir,
+                                         float bobPhaseOffset, bool slideIn)
+    {
+        if (rt == null) yield break;
+
+        float slideTime = 0f;
+        bool sliding = slideIn;
+        float bobPhase = bobPhaseOffset;
+        float halfPeriod = Mathf.Max(0.01f, bobInterval);
+
+        // Если без выезда — сразу ставим в нужную фазу покачивания
+        if (!slideIn)
+        {
+            float startStep = ((Mathf.FloorToInt(bobPhase / halfPeriod) % 2) == 0) ? 1f : -1f;
+            rt.anchoredPosition = basePos + new Vector2(0f, startStep * bobAmplitude);
+        }
+
+        while (true)
+        {
+            // 1) Горизонтальный выезд
+            float hOffset = 0f;
+            if (sliding)
+            {
+                slideTime += Time.unscaledDeltaTime;
+                float k = Mathf.Clamp01(slideTime / slideDuration);
+                k = 1f - (1f - k) * (1f - k); // ease-out
+                hOffset = Mathf.LerpUnclamped(slideOffset * slideDir, 0f, k);
+                if (k >= 1f) sliding = false;
+            }
+
+            // 2) 8-битное ступенчатое покачивание (квадратная волна)
+            bobPhase += Time.unscaledDeltaTime;
+            float step = ((Mathf.FloorToInt(bobPhase / halfPeriod) % 2) == 0) ? 1f : -1f;
+            float vOffset = step * bobAmplitude;
+
+            rt.anchoredPosition = basePos + new Vector2(hOffset, vOffset);
+
+            yield return null;
+        }
+    }
+
+    // ============================================================
+    // Прочие корутины
+    // ============================================================
     private IEnumerator BlinkRoutine()
     {
         var c = blinkText.color;
@@ -206,6 +386,8 @@ public class IntroSequence : MonoBehaviour
     {
         if (cg == null || !cg.gameObject.activeInHierarchy) yield break;
         cg.alpha = from;
+        if (duration <= 0f) { cg.alpha = to; yield break; }
+
         float time = 0f;
         while (time < duration)
         {

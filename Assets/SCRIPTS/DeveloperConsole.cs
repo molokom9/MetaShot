@@ -44,6 +44,17 @@ public class DeveloperConsole : MonoBehaviour
     public PlayerHealth playerHealth;
     public WeaponManager weaponManager;
 
+    [Header("=== УРОВНИ (для /activate lvl N) ===")]
+    [Tooltip("Привяжите объекты уровней. ID = то, что идёт после 'lvl'. Пример: id='1' -> /activate lvl 1; id='4.2' -> /activate lvl 4.2")]
+    public LevelEntry[] levels;
+
+    [System.Serializable]
+    public class LevelEntry
+    {
+        public string id;
+        public GameObject obj;
+    }
+
     // === ВНУТРЕННИЕ ===
     private bool isOpen = false;
     private List<string> logLines = new List<string>();
@@ -52,6 +63,10 @@ public class DeveloperConsole : MonoBehaviour
     private Camera mainCamera;
     private float defaultFOV = 60f;
     private float contentHeight = 0f;
+
+    // Кэш для /activate (чтобы находить неактивные объекты повторно)
+    private Dictionary<string, GameObject> boundLevels = new Dictionary<string, GameObject>();
+    private Dictionary<string, GameObject> foundCache = new Dictionary<string, GameObject>();
 
     private const string PREFS_PREFIX = "ConsoleSave_";
     private const string NICKNAME_KEY = "PlayerNickname";
@@ -86,6 +101,18 @@ public class DeveloperConsole : MonoBehaviour
         }
 
         playerNickname = PlayerPrefs.GetString(NICKNAME_KEY, "player");
+
+        // Инициализация привязанных уровней
+        if (levels != null)
+        {
+            foreach (var entry in levels)
+            {
+                if (entry != null && entry.obj != null && !string.IsNullOrEmpty(entry.id))
+                {
+                    boundLevels[entry.id.Trim()] = entry.obj;
+                }
+            }
+        }
 
         ApplySavedSettings();
 
@@ -192,12 +219,10 @@ public class DeveloperConsole : MonoBehaviour
     }
 
     // === СИСТЕМА ЧАТА ===
-    // === СИСТЕМА ЧАТА ===
     void SendChatMessage(string message)
     {
         string formattedMessage = $"@{playerNickname}~: {message}";
 
-        // Пишем в лог консоли
         Log($"<color=#{ColorUtility.ToHtmlStringRGB(chatColor)}>{formattedMessage}</color>");
 
         if (chatContainer != null)
@@ -221,7 +246,6 @@ public class DeveloperConsole : MonoBehaviour
             if (chatFont != null) tmp.font = chatFont;
             tmp.enableWordWrapping = true;
 
-            // === ВОТ ТУТ МЫ ВЕШАЕМ ОТДЕЛЬНЫЙ СКРИПТ ===
             ChatMessageFade fadeScript = msgObj.AddComponent<ChatMessageFade>();
             fadeScript.StartFade(chatDisplayDuration, chatColor);
         }
@@ -289,6 +313,12 @@ public class DeveloperConsole : MonoBehaviour
                     LogSuccess("ВЗЛОМ СИСТЕМЫ...");
                     LogSuccess("ДОСТУП РАЗРЕШЕН.");
                     LogSuccess("ДОБРО ПОЖАЛОВАТЬ, АГЕНТ.");
+                    break;
+
+                // === НОВАЯ КОМАНДА: /activate (toggle) ===
+                case "activate":
+                case "active":
+                    HandleActivate(input.Substring(cmd.Length).Trim());
                     break;
 
                 case "set_walk":
@@ -470,6 +500,118 @@ public class DeveloperConsole : MonoBehaviour
     }
 
     // ==========================================
+    // === АКТИВАЦИЯ / ДЕАКТИВАЦИЯ ОБЪЕКТОВ ===
+    // ==========================================
+
+    void HandleActivate(string args)
+    {
+        args = args.Trim();
+        if (string.IsNullOrEmpty(args))
+            throw new Exception("Использование: /activate [имя] или /activate lvl [номер]");
+
+        if (args.Equals("lvl", StringComparison.OrdinalIgnoreCase))
+            throw new Exception("Укажите номер уровня: /activate lvl 1");
+
+        string levelId = TryExtractLevelId(args);
+        if (levelId != null)
+        {
+            ActivateLevel(levelId);
+            return;
+        }
+
+        ActivateByName(args);
+    }
+
+    /// <summary>Возвращает ID уровня, если строка похожа на "lvl 1", "lvl 4.2", "lvl1", "lvl4.2". Иначе null.</summary>
+    string TryExtractLevelId(string args)
+    {
+        if (args.StartsWith("lvl ", StringComparison.OrdinalIgnoreCase))
+        {
+            string id = args.Substring(4).Trim();
+            return string.IsNullOrEmpty(id) ? null : id;
+        }
+
+        if (args.StartsWith("lvl", StringComparison.OrdinalIgnoreCase) && args.Length > 3)
+        {
+            char next = args[3];
+            if (char.IsDigit(next) || next == '.')
+                return args.Substring(3).Trim();
+        }
+
+        return null;
+    }
+
+    void ActivateLevel(string levelId)
+    {
+        GameObject target = null;
+
+        // 1. Привязанные в инспекторе уровни
+        if (boundLevels.TryGetValue(levelId, out target) && target != null)
+        {
+            ToggleObject(target, $"lvl {levelId}");
+            return;
+        }
+
+        // 2. Резервный поиск по имени "lvl <id>"
+        string fullName = "lvl " + levelId;
+        target = FindObjectCached(fullName);
+        if (target != null)
+        {
+            ToggleObject(target, fullName);
+            return;
+        }
+
+        throw new Exception($"Уровень 'lvl {levelId}' не найден. Привяжите его в инспекторе (DeveloperConsole → Levels) " +
+                            $"или создайте объект с именем '{fullName}'.");
+    }
+
+    void ActivateByName(string name)
+    {
+        GameObject target = FindObjectCached(name);
+        if (target == null)
+            throw new Exception($"Объект '{name}' не найден.");
+
+        ToggleObject(target, name);
+    }
+
+    void ToggleObject(GameObject obj, string displayName)
+    {
+        obj.SetActive(!obj.activeSelf);
+        LogSuccess($"{(obj.activeSelf ? "ВКЛ" : "ВЫКЛ")}: {displayName}");
+    }
+
+    /// <summary>Поиск объекта по имени с кэшированием (умеет находить неактивные объекты).</summary>
+    GameObject FindObjectCached(string name)
+    {
+        // Кэш (работает даже для неактивных, т.к. ссылка на GameObject сохраняется)
+        if (foundCache.TryGetValue(name, out var cached) && cached != null)
+            return cached;
+
+        // 1. Быстрый поиск среди активных
+        GameObject found = GameObject.Find(name);
+
+        // 2. Поиск среди всех, включая неактивные
+        if (found == null)
+        {
+            var all = Resources.FindObjectsOfTypeAll<GameObject>();
+            foreach (var go in all)
+            {
+                if (go == null) continue;
+                if (go.name != name) continue;
+                // Отфильтровываем ассеты из проекта
+                if (go.scene.IsValid() && go.scene.isLoaded)
+                {
+                    found = go;
+                    break;
+                }
+            }
+        }
+
+        if (found != null) foundCache[name] = found;
+        return found;
+    }
+
+    // ==========================================
     // === СИСТЕМА СОХРАНЕНИЯ И РЕФЛЕКСИИ ===
     // ==========================================
 
@@ -595,7 +737,7 @@ public class DeveloperConsole : MonoBehaviour
     void LogHelp()
     {
         LogInfo("========================================");
-        LogInfo("               CONSOLE METASHOT v3.0    ");
+        LogInfo("               CONSOLE METASHOT v3.1    ");
         LogInfo("========================================");
 
         LogInfo("=== ОСНОВЫ ===");
@@ -615,6 +757,12 @@ public class DeveloperConsole : MonoBehaviour
         Log($"<color={cmdColor}>/heal [число], /kill</color> - HP");
         Log($"<color={cmdColor}>/gravity [число]</color> - Изменить гравитацию");
         Log($"<color={cmdColor}>/timescale [число]</color> - Скорость игры");
+
+        LogInfo("=== ОБЪЕКТЫ (ВКЛ/ВЫКЛ) ===");
+        Log($"<color={cmdColor}>/activate [имя]</color> - Вкл/выкл объект по имени");
+        Log($"<color={cmdColor}>/active [имя]</color> - То же самое (алиас)");
+        Log($"<color={cmdColor}>/activate lvl [N]</color> - Вкл/выкл уровень (привязанный в инспекторе)");
+        Log($"<color=#AAAAAA>   пример: /activate lvl 1  |  /activate lvl 4.2</color>");
 
         LogInfo("=== МОДИФИКАЦИЯ ===");
         Log($"<color={cmdColor}>/spawn [объект]</color> - Заспавнить копию объекта перед собой");

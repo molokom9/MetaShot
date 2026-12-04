@@ -1523,7 +1523,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 0, b: 0, a: 1}
+  m_Color: {r: 0.9716981, g: 0, b: 0, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -2242,7 +2242,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: v3. 0 Technologies
+  m_text: v3. 1 Super_Speed
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 25d9a441ebd538f419b3d9fd6530bf09, type: 2}
   m_sharedMaterial: {fileID: 6355559730232892463, guid: 25d9a441ebd538f419b3d9fd6530bf09, type: 2}
@@ -4904,6 +4904,8 @@ MonoBehaviour:
   slideDuration: 0.25
   slideOffset: 800
   blinkInterval: 0.5
+  bobAmplitude: 4
+  bobInterval: 0.22
   splashMusic: {fileID: 1844822817}
   pressSound: {fileID: 1844822818}
   pressSoundVolume: 0.8
@@ -4911,9 +4913,14 @@ MonoBehaviour:
   fadeInSpeed: 0.1
   warningHold: 8
   fadeToSplash: 0
-  warningFadeOut: 0.6
-  splashInputDelay: 1
+  warningFadeOut: 0.3
+  splashInputDelay: 0
   fastFadeOut: 0.3
+  idleTimeout: 15
+  idleFadeInDuration: 0.6
+  idleFadeOutDuration: 0.3
+  idleInputCooldown: 0.15
+  idleSplashSlideIn: 0
 --- !u!82 &1844822817
 AudioSource:
   m_ObjectHideFlags: 0
@@ -4924,9 +4931,9 @@ AudioSource:
   m_Enabled: 1
   serializedVersion: 4
   OutputAudioMixerGroup: {fileID: 0}
-  m_audioClip: {fileID: 8300000, guid: df6903ac6ba46eb4b97d4fe839d2b486, type: 3}
+  m_audioClip: {fileID: 8300000, guid: c0e1b258f620fe3479ba5ee0baf6b364, type: 3}
   m_PlayOnAwake: 0
-  m_Volume: 0.6
+  m_Volume: 0.3
   m_Pitch: 1
   Loop: 1
   Mute: 0
@@ -6053,7 +6060,7 @@ RectTransform:
   m_GameObject: {fileID: 2054723500}
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 6.27517, y: 1.791289, z: 1.791289}
+  m_LocalScale: {x: 8.993573, y: 2.5672753, z: 2.5672753}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 888668410}
@@ -6061,7 +6068,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: 0, y: 266}
+  m_AnchoredPosition: {x: 0, y: 294}
   m_SizeDelta: {x: 100, y: 100}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &2054723502

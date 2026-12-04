@@ -11,7 +11,7 @@ public class PlayerHealth : MonoBehaviour
     private float currentHealth;
 
     [Header("=== БОЖЕСТВЕННЫЙ РЕЖИМ ===")]
-    public bool godMode = false; // <--- ДОБАВЛЕНО
+    public bool godMode = false;
 
     [Header("=== UI ЗДОРОВЬЯ ===")]
     public TextMeshProUGUI healthText;
@@ -98,6 +98,19 @@ public class PlayerHealth : MonoBehaviour
     public float quoteStartDelay = 0.3f;
     public bool rememberQuote = false;
 
+    // ==========================================================
+    // === ПАДЕНИЕ ЗА КАРТУ — МГНОВЕННАЯ СМЕРТЬ ===
+    // ==========================================================
+    [Header("=== ПАДЕНИЕ ЗА КАРТУ ===")]
+    [Tooltip("Если игрок опускается ниже этого Y — мгновенная смерть")]
+    public float deathHeight = -20f;
+    [Tooltip("Включить смерть при падении ниже deathHeight")]
+    public bool dieOnFall = true;
+    [Tooltip("Не убивать, если игрок в noclip")]
+    public bool ignoreFallWhileNoclip = true;
+    [Tooltip("Проигрывать damageSound/flash при падении (иначе — только смерть)")]
+    public bool fallTriggersDamageFx = false;
+
     [Header("=== ОТЛАДКА ===")]
     public bool debugLogs = false;
 
@@ -143,16 +156,11 @@ public class PlayerHealth : MonoBehaviour
 
     void Start()
     {
-        // ✅ ЗАГРУЗКА HP ИЗ СОХРАНЕНИЯ
         SaveData save = GameSave.Load();
         if (save != null)
-        {
             currentHealth = Mathf.Clamp(save.health, 1f, maxHealth);
-        }
         else
-        {
             currentHealth = maxHealth;
-        }
 
         isDead = false;
 
@@ -225,17 +233,41 @@ public class PlayerHealth : MonoBehaviour
             return;
         }
 
+        // === ПРОВЕРКА ПАДЕНИЯ ЗА КАРТУ (каждый кадр — смерть мгновенная) ===
+        CheckFallDeath();
+
         UpdateHeartShake();
         UpdateRegen();
         UpdateLowHealthOverlay();
     }
 
+    // === СМЕРТЬ ПРИ ПАДЕНИИ ЗА КАРТУ ===
+    void CheckFallDeath()
+    {
+        if (!dieOnFall) return;
+        if (transform.position.y > deathHeight) return;
+
+        if (ignoreFallWhileNoclip && playerController != null && playerController.noclip)
+            return;
+
+        if (debugLogs)
+            Debug.Log($"[PlayerHealth] Падение за карту: Y={transform.position.y:F2} <= {deathHeight}. Смерть.");
+
+        if (fallTriggersDamageFx)
+        {
+            // Проигрываем звук/вспышку урона и добиваем
+            TakeDamage(maxHealth * 2f);
+        }
+        else
+        {
+            // Мгновенная смерть без лишних эффектов урона
+            Die();
+        }
+    }
+
     public void TakeDamage(float amount)
     {
-        // <--- ДОБАВЛЕНО: Проверка на бессмертие --->
         if (isDead || godMode) return;
-        // <----------------------------------------->
-
         if (amount <= 0f) return;
 
         float before = currentHealth;
@@ -382,7 +414,8 @@ public class PlayerHealth : MonoBehaviour
         lowHealthOverlay.color = c;
     }
 
-    void Die()
+    // === СДЕЛАНО PUBLIC, чтобы можно было убивать игрока извне (шипы, скрипты и т.п.) ===
+    public void Die()
     {
         if (isDead) return;
         isDead = true;
@@ -647,7 +680,6 @@ public class PlayerHealth : MonoBehaviour
     void OnRestartButton()
     {
         Time.timeScale = 1f;
-        // ✅ Сброс кэша, чтобы сцена перечитала сохранение
         GameSave.ResetCache();
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
