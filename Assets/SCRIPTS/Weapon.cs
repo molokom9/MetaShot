@@ -289,19 +289,14 @@ public class Weapon : MonoBehaviour
         if (isRaising && blockFireWhileRaising) return;
         if (playerHealth != null && playerHealth.IsDead()) return;
 
-        // ==========================================
-        // ВОТ ТУТ ДОБАВЛЕНА СТРЕЛЬБА НА RT
-        // ==========================================
         bool wantsToFire = false;
 
         if (automatic)
         {
-            // Для автоматов: зажимаем мышь ИЛИ зажимаем RT
             wantsToFire = Input.GetKey(fireKey) || GamepadInput.RT_Held;
         }
         else
         {
-            // Для пистолетов: клик мышью ИЛИ нажатие RT
             wantsToFire = Input.GetKeyDown(fireKey) || GamepadInput.RT_Pressed;
         }
 
@@ -317,6 +312,9 @@ public class Weapon : MonoBehaviour
         SpendAmmo(ammoPerShot);
         nextFireTime = Time.time + fireRate;
         PlaySound(fireSound, fireVolume);
+
+        // ===== PAYNE: уведомляем менеджер о выстреле =====
+        WeaponManager.NotifyShot();
 
         if (weaponImage != null && fireSprite != null)
         {

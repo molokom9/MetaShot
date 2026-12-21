@@ -7,6 +7,10 @@ public class WeaponManager : MonoBehaviour
     [Header("=== ОРУЖИЕ ===")]
     public List<Weapon> weapons = new List<Weapon>();
 
+    [Header("=== ДОСТИЖЕНИЕ ЗА ВСЁ ОРУЖИЕ ===")]
+    [Tooltip("Номер медали за сбор всех видов оружия")]
+    public int allWeaponsMedalNumber = 3;
+
     [Header("=== КЛАВИШИ СЛОТОВ ===")]
     public KeyCode[] slotKeys = { KeyCode.Alpha1, KeyCode.Alpha2, KeyCode.Alpha3, KeyCode.Alpha4 };
 
@@ -101,6 +105,18 @@ public class WeaponManager : MonoBehaviour
             if (playerHealth == null) playerHealth = FindObjectOfType<PlayerHealth>();
             if (playerHealth != null) playerHealth.RegisterWeaponScript(this);
         }
+
+        CheckAllWeaponsUnlocked();
+    }
+
+    void CheckAllWeaponsUnlocked()
+    {
+        if (weapons == null || unlocked == null || weapons.Count == 0) return;
+
+        for (int i = 0; i < weapons.Count; i++)
+            if (!unlocked[i]) return;
+
+        MedalManager.SetMedalStateGlobal(allWeaponsMedalNumber, true);
     }
 
     public void SyncDictFromInspector()
@@ -246,6 +262,7 @@ public class WeaponManager : MonoBehaviour
             {
                 unlocked[i] = true;
                 if (autoEquipOnPickup) SwitchTo(i);
+                CheckAllWeaponsUnlocked();
                 return true;
             }
         return false;
@@ -264,6 +281,13 @@ public class WeaponManager : MonoBehaviour
     {
         if (string.IsNullOrEmpty(type)) return 0;
         return ammoByType.TryGetValue(type, out int v) ? v : 0;
+    }
+
+    public static void NotifyShot()
+    {
+        CheatApplier applier = FindObjectOfType<CheatApplier>();
+        if (applier != null)
+            applier.TriggerPayne();
     }
 
     public bool AddAmmo(string type, int amount, int maxForType)

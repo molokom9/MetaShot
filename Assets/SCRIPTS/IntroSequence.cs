@@ -54,6 +54,10 @@ public class IntroSequence : MonoBehaviour
     [Tooltip("Выезжать ли персонажам при повторном показе (как в интро).")]
     [SerializeField] private bool idleSplashSlideIn = false;
 
+    [Header("Блокировка Idle-заставки")]
+    [Tooltip("Если этот объект активен (например, меню паузы или настройки), Idle-заставка НЕ будет появляться.")]
+    [SerializeField] private GameObject blockIdleIfActive;
+
     private bool anyKeyPressed;
     private bool inputEnabled;
     private bool skipWarningPressed;
@@ -217,6 +221,14 @@ public class IntroSequence : MonoBehaviour
         float idleTime = 0f;
         while (true)
         {
+            // ✅ НОВАЯ ПРОВЕРКА: Если объект-блокировщик активен, сбрасываем таймер и не показываем заставку
+            if (blockIdleIfActive != null && blockIdleIfActive.activeInHierarchy)
+            {
+                idleTime = 0f;
+                yield return null;
+                continue; // Пропускаем остальную логику кадра
+            }
+
             if (AnyUserInput())
                 idleTime = 0f;
             else

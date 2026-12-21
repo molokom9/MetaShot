@@ -16,12 +16,9 @@ public class DeveloperConsole : MonoBehaviour
     public TextMeshProUGUI logText;
 
     [Header("=== ЧАТ НА ЭКРАНЕ ===")]
-    [Tooltip("Панель с компонентом Vertical Layout Group, куда будут добавляться сообщения")]
     public Transform chatContainer;
-    [Tooltip("Шрифт для чата (если пусто, будет использован стандартный)")]
     public TMP_FontAsset chatFont;
     public float chatFontSize = 24f;
-    [Tooltip("Сколько секунд сообщение висит на экране (до исчезновения)")]
     public float chatDisplayDuration = 3f;
     public Color chatColor = Color.white;
 
@@ -39,13 +36,23 @@ public class DeveloperConsole : MonoBehaviour
     public string infoColor = "#FFCC00";
     public string cmdColor = "#00FFFF";
 
+    [Header("=== КУРСОР ===")]
+    public bool keepCursorVisibleWhenClosed = true;
+    public bool lockCursorWhenClosed = true;
+
+    [Header("=== ТЕСТОВЫЕ КОМАНДЫ КАССЕТ ===")]
+    public bool showCassetteDebugInHelp = false;
+
+    [Header("=== КОМАНДА WIPE В /HELP ===")]
+    [Tooltip("Показывать /wipe в /help (для релиза оставить выкл)")]
+    public bool showWipeCommandInHelp = false;
+
     [Header("=== ИГРОК И ОРУЖИЕ ===")]
     public PlayerController player;
     public PlayerHealth playerHealth;
     public WeaponManager weaponManager;
 
     [Header("=== УРОВНИ (для /activate lvl N) ===")]
-    [Tooltip("Привяжите объекты уровней. ID = то, что идёт после 'lvl'. Пример: id='1' -> /activate lvl 1; id='4.2' -> /activate lvl 4.2")]
     public LevelEntry[] levels;
 
     [System.Serializable]
@@ -55,7 +62,6 @@ public class DeveloperConsole : MonoBehaviour
         public GameObject obj;
     }
 
-    // === ВНУТРЕННИЕ ===
     private bool isOpen = false;
     private List<string> logLines = new List<string>();
     private List<string> commandHistory = new List<string>();
@@ -64,7 +70,6 @@ public class DeveloperConsole : MonoBehaviour
     private float defaultFOV = 60f;
     private float contentHeight = 0f;
 
-    // Кэш для /activate (чтобы находить неактивные объекты повторно)
     private Dictionary<string, GameObject> boundLevels = new Dictionary<string, GameObject>();
     private Dictionary<string, GameObject> foundCache = new Dictionary<string, GameObject>();
 
@@ -102,15 +107,12 @@ public class DeveloperConsole : MonoBehaviour
 
         playerNickname = PlayerPrefs.GetString(NICKNAME_KEY, "player");
 
-        // Инициализация привязанных уровней
         if (levels != null)
         {
             foreach (var entry in levels)
             {
                 if (entry != null && entry.obj != null && !string.IsNullOrEmpty(entry.id))
-                {
                     boundLevels[entry.id.Trim()] = entry.obj;
-                }
             }
         }
 
@@ -150,9 +152,7 @@ public class DeveloperConsole : MonoBehaviour
 
         float scrollWheel = Input.mouseScrollDelta.y;
         if (scrollWheel != 0f && scrollbar != null)
-        {
             scrollbar.value = Mathf.Clamp01(scrollbar.value + scrollWheel * 0.05f);
-        }
     }
 
     public void ToggleConsole()
@@ -177,8 +177,24 @@ public class DeveloperConsole : MonoBehaviour
         }
         else
         {
-            Cursor.lockState = CursorLockMode.Locked;
-            Cursor.visible = false;
+            if (keepCursorVisibleWhenClosed)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+            }
+            else
+            {
+                if (lockCursorWhenClosed)
+                {
+                    Cursor.lockState = CursorLockMode.Locked;
+                    Cursor.visible = false;
+                }
+                else
+                {
+                    Cursor.lockState = CursorLockMode.None;
+                    Cursor.visible = false;
+                }
+            }
 
             if (EventSystem.current != null)
                 EventSystem.current.sendNavigationEvents = true;
@@ -187,7 +203,6 @@ public class DeveloperConsole : MonoBehaviour
             if (player != null && (playerHealth == null || !playerHealth.IsDead()))
             {
                 player.enabled = true;
-                // Блокируем обзор на 0.2 секунды, чтобы камера не дернулась при захвате мыши
                 player.BlockLook(0.2f);
             }
         }
@@ -218,7 +233,6 @@ public class DeveloperConsole : MonoBehaviour
         if (scrollbar != null) scrollbar.value = 0f;
     }
 
-    // === СИСТЕМА ЧАТА ===
     void SendChatMessage(string message)
     {
         string formattedMessage = $"@{playerNickname}~: {message}";
@@ -279,7 +293,6 @@ public class DeveloperConsole : MonoBehaviour
         Destroy(msgObj);
     }
 
-    // === ОБРАБОТКА КОМАНД ===
     void ProcessCommand(string input)
     {
         string[] parts = input.Split(' ');
@@ -315,10 +328,56 @@ public class DeveloperConsole : MonoBehaviour
                     LogSuccess("ДОБРО ПОЖАЛОВАТЬ, АГЕНТ.");
                     break;
 
-                // === НОВАЯ КОМАНДА: /activate (toggle) ===
                 case "activate":
                 case "active":
                     HandleActivate(input.Substring(cmd.Length).Trim());
+                    break;
+
+                // === ПОЛНОЕ УДАЛЕНИЕ ВСЕГО ===
+                case "wipe":
+                case "wipe_all":
+                case "wipeall":
+                    WipeEverything();
+                    break;
+
+                // === МЕДАЛИ / ДОСТИЖЕНИЯ ===
+                case "medal":
+                    if (parts.Length < 3)
+                        throw new Exception("Использование: /medal [номер] [on/off]");
+                    if (MedalManager.Instance == null)
+                        throw new Exception("MedalManager не найден в сцене!");
+                    if (!int.TryParse(parts[1], out int medalNum))
+                        throw new Exception("Номер медали должен быть числом.");
+
+                    string stateStr = parts[2].ToLower();
+                    bool state;
+                    if (stateStr == "on" || stateStr == "1" || stateStr == "true")
+                        state = true;
+                    else if (stateStr == "off" || stateStr == "0" || stateStr == "false")
+                        state = false;
+                    else
+                        throw new Exception("Состояние должно быть 'on' или 'off'.");
+
+                    MedalManager.Instance.SetMedalState(medalNum, state, true);
+                    LogSuccess($"Медаль #{medalNum}: {(state ? "ВКЛ (получена)" : "ВЫКЛ (скрыта)")}");
+                    break;
+
+                // === КАССЕТЫ ===
+                case "cassettes":
+                    if (CassetteManager.Instance == null) throw new Exception("CassetteManager не найден в сцене!");
+                    LogInfo($"Кассеты: {CassetteManager.Instance.GetCollectedCount()}/{CassetteManager.Instance.totalCassettes}");
+                    break;
+
+                case "cassettes_fill":
+                    if (CassetteManager.Instance == null) throw new Exception("CassetteManager не найден в сцене!");
+                    CassetteManager.Instance.FillAll();
+                    LogSuccess("Все кассеты заполнены. Маузер открыт.");
+                    break;
+
+                case "cassettes_reset":
+                    if (CassetteManager.Instance == null) throw new Exception("CassetteManager не найден в сцене!");
+                    CassetteManager.Instance.ResetAll();
+                    LogSuccess("Кассеты и Маузер сброшены.");
                     break;
 
                 case "set_walk":
@@ -426,9 +485,7 @@ public class DeveloperConsole : MonoBehaviour
                 case "unlock_all":
                     if (weaponManager == null) throw new Exception("WeaponManager не найден в сцене!");
                     foreach (var w in weaponManager.weapons)
-                    {
                         weaponManager.UnlockWeapon(w.weaponId);
-                    }
                     LogSuccess("Всё оружие разблокировано!");
                     break;
 
@@ -481,7 +538,7 @@ public class DeveloperConsole : MonoBehaviour
 
                 case "clear_saves":
                     PlayerPrefs.DeleteAll();
-                    LogSuccess("Все сохранения (включая консольные) удалены.");
+                    LogSuccess("Все сохранения (только PlayerPrefs) удалены. Для полного сброса используй /wipe.");
                     break;
 
                 case "undo":
@@ -500,8 +557,47 @@ public class DeveloperConsole : MonoBehaviour
     }
 
     // ==========================================
-    // === АКТИВАЦИЯ / ДЕАКТИВАЦИЯ ОБЪЕКТОВ ===
+    // === ПОЛНОЕ УДАЛЕНИЕ СОХРАНЕНИЙ/ДОСТИЖЕНИЙ ===
     // ==========================================
+
+    void WipeEverything()
+    {
+        // 1) Все PlayerPrefs — сейвы, кассеты, медали, рекорды, настройки, ник
+        PlayerPrefs.DeleteAll();
+        PlayerPrefs.Save();
+
+        // 2) Сброс сюжетного сейва и его кэша (если класс есть в проекте)
+        try
+        {
+            GameSave.Delete();
+            GameSave.ResetCache();
+        }
+        catch { /* если GameSave не найден — пропускаем */ }
+
+        // 3) Сброс зомби-режима
+        try
+        {
+            GameSave.SetZombieMode(false);
+        }
+        catch { }
+
+        // 4) Менеджеры, чтобы вернуть объекты на сцену и погасить медали
+        if (CassetteManager.Instance != null)
+            CassetteManager.Instance.ResetAll();
+
+        if (MedalManager.Instance != null)
+            MedalManager.Instance.ResetAllMedals();
+
+        // 5) Рекорд зомби-режима
+        PlayerPrefs.DeleteKey("ZombieMode_BestHours");
+        PlayerPrefs.Save();
+
+        LogSuccess("ВСЕ СОХРАНЕНИЯ, КАССЕТЫ И ДОСТИЖЕНИЯ УДАЛЕНЫ. Перезапуск сцены...");
+
+        // 6) Перезагрузка текущей сцены, чтобы всё переинициализировалось с чистого листа
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+    }
 
     void HandleActivate(string args)
     {
@@ -522,7 +618,6 @@ public class DeveloperConsole : MonoBehaviour
         ActivateByName(args);
     }
 
-    /// <summary>Возвращает ID уровня, если строка похожа на "lvl 1", "lvl 4.2", "lvl1", "lvl4.2". Иначе null.</summary>
     string TryExtractLevelId(string args)
     {
         if (args.StartsWith("lvl ", StringComparison.OrdinalIgnoreCase))
@@ -545,14 +640,12 @@ public class DeveloperConsole : MonoBehaviour
     {
         GameObject target = null;
 
-        // 1. Привязанные в инспекторе уровни
         if (boundLevels.TryGetValue(levelId, out target) && target != null)
         {
             ToggleObject(target, $"lvl {levelId}");
             return;
         }
 
-        // 2. Резервный поиск по имени "lvl <id>"
         string fullName = "lvl " + levelId;
         target = FindObjectCached(fullName);
         if (target != null)
@@ -580,17 +673,13 @@ public class DeveloperConsole : MonoBehaviour
         LogSuccess($"{(obj.activeSelf ? "ВКЛ" : "ВЫКЛ")}: {displayName}");
     }
 
-    /// <summary>Поиск объекта по имени с кэшированием (умеет находить неактивные объекты).</summary>
     GameObject FindObjectCached(string name)
     {
-        // Кэш (работает даже для неактивных, т.к. ссылка на GameObject сохраняется)
         if (foundCache.TryGetValue(name, out var cached) && cached != null)
             return cached;
 
-        // 1. Быстрый поиск среди активных
         GameObject found = GameObject.Find(name);
 
-        // 2. Поиск среди всех, включая неактивные
         if (found == null)
         {
             var all = Resources.FindObjectsOfTypeAll<GameObject>();
@@ -598,7 +687,6 @@ public class DeveloperConsole : MonoBehaviour
             {
                 if (go == null) continue;
                 if (go.name != name) continue;
-                // Отфильтровываем ассеты из проекта
                 if (go.scene.IsValid() && go.scene.isLoaded)
                 {
                     found = go;
@@ -610,10 +698,6 @@ public class DeveloperConsole : MonoBehaviour
         if (found != null) foundCache[name] = found;
         return found;
     }
-
-    // ==========================================
-    // === СИСТЕМА СОХРАНЕНИЯ И РЕФЛЕКСИИ ===
-    // ==========================================
 
     void DoSet(string objName, string compName, string fieldName, string valStr, bool saveToPrefs)
     {
@@ -654,13 +738,10 @@ public class DeveloperConsole : MonoBehaviour
     void LoadPrefsForComponent(string objName, string compName, Component comp)
     {
         if (PlayerPrefs.HasKey(PREFS_PREFIX + "Player_PlayerController_walkSpeed"))
-        {
             player.walkSpeed = PlayerPrefs.GetFloat(PREFS_PREFIX + "Player_PlayerController_walkSpeed");
-        }
+
         if (PlayerPrefs.HasKey(PREFS_PREFIX + "Player_PlayerController_runSpeed"))
-        {
             player.runSpeed = PlayerPrefs.GetFloat(PREFS_PREFIX + "Player_PlayerController_runSpeed");
-        }
     }
 
     void DoGet(string objName, string compName, string fieldName)
@@ -706,10 +787,6 @@ public class DeveloperConsole : MonoBehaviour
         throw new Exception($"Компонент '{compName}' не найден на '{objName}'.");
     }
 
-    // ==========================================
-    // === UI И ПРОКРУТКА ===
-    // ==========================================
-
     void UpdateScrollbarBounds()
     {
         if (contentRect != null && logText != null)
@@ -737,7 +814,7 @@ public class DeveloperConsole : MonoBehaviour
     void LogHelp()
     {
         LogInfo("========================================");
-        LogInfo("               CONSOLE METASHOT v3.1    ");
+        LogInfo("               CONSOLE METASHOT v4.0    ");
         LogInfo("========================================");
 
         LogInfo("=== ОСНОВЫ ===");
@@ -776,6 +853,24 @@ public class DeveloperConsole : MonoBehaviour
         Log($"<color={cmdColor}>/set_temp ...</color> - Изменить временно");
         Log($"<color={cmdColor}>/get [объект] [скрипт] [поле]</color> - Узнать значение");
         Log($"<color={cmdColor}>/undo</color> - Отменить изменение");
+
+        LogInfo("=== СБРОС ===");
+        Log($"<color={cmdColor}>/wipe</color> - Удалить ВСЁ (сейвы, кассеты, медали, настройки) и перезапустить сцену");
+
+        if (showWipeCommandInHelp)
+        {
+            LogInfo("=== СБРОС ===");
+            Log($"<color={cmdColor}>/wipe</color> - Удалить ВСЁ (сейвы, кассеты, медали, настройки) и перезапустить сцену");
+        }
+
+        if (showCassetteDebugInHelp)
+        {
+            LogInfo("=== КАССЕТЫ (ТЕСТ) ===");
+            Log($"<color={cmdColor}>/cassettes</color> - Показать прогресс");
+            Log($"<color={cmdColor}>/cassettes_fill</color> - Заполнить все");
+            Log($"<color={cmdColor}>/cassettes_reset</color> - Сбросить всё");
+        }
+
         LogInfo("========================================");
         UpdateScrollbarBounds();
     }

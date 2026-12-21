@@ -12,6 +12,9 @@ EditorBuildSettings:
     path: Assets/Scenes/GAME!.unity
     guid: 9fc0d4010bbf28b4594072e72b8655ab
   - enabled: 1
+    path: Assets/Scenes/ZOMBIELAND!.unity
+    guid: b1b41a6fb073d0c4d85190056bdda374
+  - enabled: 1
     path: Assets/Scenes/THE END.unity
     guid: 8ee1a0c5a0cb5ca45ba5d68513bcc555
   m_configObjects: {}

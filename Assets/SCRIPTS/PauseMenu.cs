@@ -2,8 +2,8 @@
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using System.Collections;
 using System.Collections.Generic;
-
 
 public class PauseMenu : MonoBehaviour
 {
@@ -40,6 +40,13 @@ public class PauseMenu : MonoBehaviour
     [Tooltip("Как часто (сек) можно переключать пункты стиком/крестовиной")]
     public float uiNavigateRepeatDelay = 0.25f;
 
+    [Header("=== МУЗЫКА (ЗАТУХАНИЕ НА ПАУЗЕ) ===")]
+    [Tooltip("Объекты с компонентом MusicTrigger. Если пусто — найдёт все в сцене.")]
+    public MusicTrigger[] musicTriggers;
+
+    [Tooltip("Длительность затухания музыки при открытии паузы (сек, реальное время)")]
+    public float pauseFadeDuration = 1.2f;
+
     private bool isMenuOpen = false;
     private bool isSettingsOpen = false;
 
@@ -54,6 +61,13 @@ public class PauseMenu : MonoBehaviour
     private int currentSelectableIndex = 0;
     private float uiNavTimer = 0f;
 
+    // Читы
+    private CheatApplier cheatApplier;
+
+    // Музыка
+    private Coroutine musicFadeCoroutine;
+    private readonly List<AudioSource> pausedMusic = new List<AudioSource>();
+
     void Start()
     {
         if (continueButton != null) continueButton.onClick.AddListener(OnContinueButton);
@@ -63,6 +77,8 @@ public class PauseMenu : MonoBehaviour
 
         if (playerController == null)
             playerController = FindObjectOfType<PlayerController>();
+
+        cheatApplier = FindObjectOfType<CheatApplier>();
 
         if (menuPanel != null) menuPanel.SetActive(false);
         if (settingsPanel != null) settingsPanel.SetActive(false);
@@ -74,15 +90,19 @@ public class PauseMenu : MonoBehaviour
         Cursor.visible = false;
 
         if (pauseGame) Time.timeScale = 1f;
+
+        // SFX не должны глушиться
+        AudioListener.pause = false;
     }
 
     void Update()
     {
-        // === Пауза с клавиатуры или Start на геймпаде ===
+        // SFX всегда слышны
+        AudioListener.pause = false;
+
         if (Input.GetKeyDown(menuKey)) HandleEscape();
         if (GamepadInput.PadAvailable && GamepadInput.Start_Pressed) HandleEscape();
 
-        // === UI-навигация геймпадом (работает только когда меню открыто) ===
         if (isMenuOpen && GamepadInput.PadAvailable)
             HandleGamepadUINavigation();
 
@@ -93,7 +113,6 @@ public class PauseMenu : MonoBehaviour
     {
         if (Time.unscaledDeltaTime <= 0f) return;
 
-        // Навигация
         Vector2 nav = GamepadInput.UINavigate;
         if (nav.magnitude > 0.5f)
         {
@@ -106,11 +125,9 @@ public class PauseMenu : MonoBehaviour
         }
         else uiNavTimer = 0f;
 
-        // Крестовина — отдельно (быстрее)
         if (GamepadInput.DPadDown_Pressed) MoveSelection(1);
         if (GamepadInput.DPadUp_Pressed) MoveSelection(-1);
 
-        // A — подтвердить
         if (GamepadInput.UISubmit && EventSystem.current != null)
         {
             GameObject sel = EventSystem.current.currentSelectedGameObject;
@@ -121,7 +138,6 @@ public class PauseMenu : MonoBehaviour
             }
         }
 
-        // B — назад
         if (GamepadInput.UICancel)
         {
             if (isSettingsOpen) CloseSettings();
@@ -160,6 +176,127 @@ public class PauseMenu : MonoBehaviour
         OpenMenu();
     }
 
+    // === МУЗЫКА ===
+
+    List<MusicTrigger> GetTriggers()
+    {
+        List<MusicTrigger> result = new List<MusicTrigger>();
+
+        if (musicTriggers != null && musicTriggers.Length > 0)
+        {
+            foreach (var mt in musicTriggers)
+                if (mt != null && !result.Contains(mt))
+                    result.Add(mt);
+        }
+        else
+        {
+            foreach (var mt in FindObjectsOfType<MusicTrigger>(true))
+                if (mt != null) result.Add(mt);
+        }
+
+        return result;
+    }
+
+    List<AudioSource> GetMusicAudioSources()
+    {
+        List<AudioSource> result = new List<AudioSource>();
+
+        foreach (var mt in GetTriggers())
+        {
+            AudioSource src = mt.GetComponent<AudioSource>();
+            if (src != null && !result.Contains(src))
+                result.Add(src);
+        }
+
+        return result;
+    }
+
+    void PauseMusicWithFade()
+    {
+        if (musicFadeCoroutine != null)
+            StopCoroutine(musicFadeCoroutine);
+
+        pausedMusic.Clear();
+        musicFadeCoroutine = StartCoroutine(FadeOutAndPauseRoutine());
+    }
+
+    IEnumerator FadeOutAndPauseRoutine()
+    {
+        List<AudioSource> sources = GetMusicAudioSources();
+        Dictionary<AudioSource, float> startVols = new Dictionary<AudioSource, float>();
+
+        foreach (var src in sources)
+        {
+            if (src == null) continue;
+            if (src.isPlaying || src.volume > 0.001f)
+                startVols[src] = src.volume;
+        }
+
+        if (startVols.Count > 0)
+        {
+            float elapsed = 0f;
+            while (elapsed < pauseFadeDuration)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(elapsed / pauseFadeDuration);
+
+                foreach (var kv in startVols)
+                    if (kv.Key != null)
+                        kv.Key.volume = Mathf.Lerp(kv.Value, 0f, t);
+
+                yield return null;
+            }
+
+            foreach (var kv in startVols)
+            {
+                AudioSource src = kv.Key;
+                if (src == null) continue;
+
+                src.volume = 0f;
+
+                if (src.isPlaying)
+                {
+                    src.Pause();
+                    if (!pausedMusic.Contains(src))
+                        pausedMusic.Add(src);
+                }
+            }
+        }
+
+        musicFadeCoroutine = null;
+    }
+
+    // Пересчитывает громкость по актуальному значению из настроек
+    void ApplyCurrentMusicVolumeToTriggers()
+    {
+        float vol = PlayerPrefs.GetFloat("MusicVolume", 1f);
+
+        foreach (var mt in GetTriggers())
+        {
+            if (mt == null) continue;
+            mt.ApplyMusicVolume(vol);
+        }
+    }
+
+    void ResumeMusic()
+    {
+        if (musicFadeCoroutine != null)
+        {
+            StopCoroutine(musicFadeCoroutine);
+            musicFadeCoroutine = null;
+        }
+
+        // 1) Обновляем громкость из настроек (учитывает слайдер, изменённый во время паузы)
+        ApplyCurrentMusicVolumeToTriggers();
+
+        // 2) Снимаем паузу
+        foreach (var src in pausedMusic)
+            if (src != null) src.UnPause();
+        pausedMusic.Clear();
+
+        AudioListener.pause = false;
+    }
+
     public void OpenMenu()
     {
         isMenuOpen = true;
@@ -168,7 +305,26 @@ public class PauseMenu : MonoBehaviour
         if (settingsPanel != null) settingsPanel.SetActive(false);
         isSettingsOpen = false;
 
-        if (pauseGame) Time.timeScale = 0f;
+        // Затухание музыки до паузы (пока объекты ещё активны)
+        PauseMusicWithFade();
+
+        if (pauseGame)
+        {
+            if (cheatApplier != null)
+                cheatApplier.SetPaused(true);
+            else
+                Time.timeScale = 0f;
+        }
+
+        if (playerController != null)
+        {
+            Rigidbody rb = playerController.GetComponent<Rigidbody>();
+            if (rb != null)
+            {
+                rb.velocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+        }
 
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
@@ -192,13 +348,21 @@ public class PauseMenu : MonoBehaviour
 
         StopShake();
 
-        if (pauseGame) Time.timeScale = 1f;
+        if (pauseGame)
+        {
+            if (cheatApplier != null)
+                cheatApplier.SetPaused(false);
+            else
+                Time.timeScale = 1f;
+        }
 
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
 
         SetPlayerEnabled(true);
         EnableObjects();
+
+        ResumeMusic();
 
         if (EventSystem.current != null)
             EventSystem.current.SetSelectedGameObject(null);
@@ -293,7 +457,12 @@ public class PauseMenu : MonoBehaviour
 
     void OnExitToMenuButton()
     {
-        if (pauseGame) Time.timeScale = 1f;
+        if (cheatApplier != null)
+            cheatApplier.SetPaused(false);
+        else
+            Time.timeScale = 1f;
+
+        AudioListener.pause = false;
         SceneManager.LoadScene(mainMenuSceneName);
     }
 }

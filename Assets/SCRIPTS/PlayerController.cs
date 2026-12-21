@@ -80,6 +80,13 @@ public class PlayerController : MonoBehaviour
 
     void Start()
     {
+        // ✅ СТРАХОВКА: Если в сцене нет менеджера зомби, значит это сюжетка. 
+        // Принудительно разрешаем сохранения (сбрасываем флаг зомби-режима).
+        if (FindObjectOfType<ZombieModeManager>() == null)
+        {
+            GameSave.SetZombieMode(false);
+        }
+
         tr = transform;
         rb = GetComponent<Rigidbody>();
         rb.freezeRotation = true;
@@ -194,7 +201,9 @@ public class PlayerController : MonoBehaviour
 
         gameObject.tag = state ? "Untagged" : "Player";
     }
-
+    [Header("=== DOOM-КАМЕРА ===")]
+    [Tooltip("Если включено — камера крутится только вправо-влево, вертикаль заблокирована")]
+    public bool doomCameraMode = false;
     // === НОВЫЙ МЕТОД ДЛЯ БЛОКИРОВКИ КАМЕРЫ ===
     public void BlockLook(float duration)
     {
@@ -239,7 +248,6 @@ public class PlayerController : MonoBehaviour
 
     void HandleMouseLook()
     {
-        // Блокировка камеры после закрытия консоли
         if (Time.time < blockLookUntil) return;
 
         float mouseX = Input.GetAxisRaw("Mouse X") * mouseSensitivity;
@@ -258,6 +266,19 @@ public class PlayerController : MonoBehaviour
 
         if (Mathf.Abs(mouseX) > 0.01f || Mathf.Abs(gpX) > 0.01f)
             tr.Rotate(0f, mouseX + gpX, 0f, Space.Self);
+
+        // ===== DOOM-КАМЕРА: только вправо-влево =====
+        if (doomCameraMode)
+        {
+            pitch = 0f;
+            if (cameraTransform != null)
+            {
+                Vector3 camEuler = cameraTransform.localEulerAngles;
+                camEuler.x = 0f;
+                cameraTransform.localEulerAngles = camEuler;
+            }
+            return;
+        }
 
         if ((Mathf.Abs(mouseY) > 0.01f || Mathf.Abs(gpY) > 0.01f) && cameraTransform != null)
         {

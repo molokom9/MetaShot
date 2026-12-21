@@ -63,15 +63,21 @@ public class SettingsMenu : MonoBehaviour
     public Toggle showStatsToggle;
     public bool defaultShowStats = false;
 
+    [Header("=== DOOM-КАМЕРА ===")]
+    [Tooltip("Галочка 'камера как в Doom' — только вправо-влево")]
+    public Toggle doomCameraToggle;
+    public bool defaultDoomCamera = false;
+
     private const float DEFAULT_SENSITIVITY = 2f;
     private const float DEFAULT_MASTER_VOLUME = 0.7f;
     private const float DEFAULT_MUSIC_VOLUME = 0.7f;
     private const float DEFAULT_BRIGHTNESS = 0f;
     private const int DEFAULT_FPS_INDEX = 5; // Unlimited (-1)
-    private const float DEFAULT_RENDER_DISTANCE = 100f;
+    private const float DEFAULT_RENDER_DISTANCE = 200f;
     private const string QUALITY_PREFS_KEY = "ConsoleSave_QualityLevel";
     private const int DEFAULT_QUALITY_INDEX = 4;
     private const string STATS_PREFS_KEY = "ShowPerformanceStats";
+    private const string DOOM_CAMERA_PREFS_KEY = "DoomCameraMode";
 
     private int currentQualityIndex = DEFAULT_QUALITY_INDEX;
     private bool isSyncingDropdown = false;
@@ -95,6 +101,7 @@ public class SettingsMenu : MonoBehaviour
             InitSliders();
             InitToggles();
             InitStatsToggle();
+            InitDoomCameraToggle();
             initialized = true;
         }
 
@@ -102,6 +109,7 @@ public class SettingsMenu : MonoBehaviour
         LoadAndApplyQuality();
         LoadToggles();
         LoadStatsToggle();
+        LoadDoomCameraToggle();
         LoadResolutionSettings();
     }
 
@@ -186,6 +194,7 @@ public class SettingsMenu : MonoBehaviour
     public void ResetAllTogglePrefs()
     {
         PlayerPrefs.DeleteKey(STATS_PREFS_KEY);
+        PlayerPrefs.DeleteKey(DOOM_CAMERA_PREFS_KEY);
         foreach (var setting in objectToggles)
         {
             PlayerPrefs.DeleteKey("Toggle_" + setting.toggleId);
@@ -215,6 +224,42 @@ public class SettingsMenu : MonoBehaviour
     {
         PlayerPrefs.SetInt(STATS_PREFS_KEY, isOn ? 1 : 0);
         PlayerPrefs.Save();
+    }
+
+    // ==========================================
+    // === DOOM-КАМЕРА ===
+    // ==========================================
+
+    void InitDoomCameraToggle()
+    {
+        if (doomCameraToggle != null)
+        {
+            doomCameraToggle.onValueChanged.RemoveAllListeners();
+            doomCameraToggle.onValueChanged.AddListener(OnDoomCameraChanged);
+        }
+    }
+
+    void LoadDoomCameraToggle()
+    {
+        if (doomCameraToggle != null)
+        {
+            bool isOn = PlayerPrefs.GetInt(DOOM_CAMERA_PREFS_KEY, defaultDoomCamera ? 1 : 0) == 1;
+            doomCameraToggle.SetIsOnWithoutNotify(isOn);
+            ApplyDoomCamera(isOn);
+        }
+    }
+
+    void OnDoomCameraChanged(bool isOn)
+    {
+        PlayerPrefs.SetInt(DOOM_CAMERA_PREFS_KEY, isOn ? 1 : 0);
+        PlayerPrefs.Save();
+        ApplyDoomCamera(isOn);
+    }
+
+    void ApplyDoomCamera(bool isOn)
+    {
+        PlayerController pc = FindObjectOfType<PlayerController>();
+        if (pc != null) pc.doomCameraMode = isOn;
     }
 
     // ==========================================
@@ -414,8 +459,6 @@ public class SettingsMenu : MonoBehaviour
                 break;
         }
 
-        // При смене качества мы НЕ трогаем V-Sync и FPS, 
-        // чтобы не сбить настройки, которые выбрал игрок.
         ApplyFPSAndVSync();
     }
 
@@ -486,6 +529,7 @@ public class SettingsMenu : MonoBehaviour
         PlayerPrefs.DeleteKey("RenderDistance");
         PlayerPrefs.DeleteKey(QUALITY_PREFS_KEY);
         PlayerPrefs.DeleteKey(STATS_PREFS_KEY);
+        PlayerPrefs.DeleteKey(DOOM_CAMERA_PREFS_KEY);
         PlayerPrefs.DeleteKey("Res_Width");
         PlayerPrefs.DeleteKey("Res_Height");
 
@@ -500,6 +544,8 @@ public class SettingsMenu : MonoBehaviour
         }
 
         if (showStatsToggle != null) showStatsToggle.SetIsOnWithoutNotify(defaultShowStats);
+        if (doomCameraToggle != null) doomCameraToggle.SetIsOnWithoutNotify(defaultDoomCamera);
+        ApplyDoomCamera(defaultDoomCamera);
         PlayerPrefs.Save();
 
         if (sensitivitySlider != null) sensitivitySlider.value = DEFAULT_SENSITIVITY;
@@ -576,7 +622,6 @@ public class SettingsMenu : MonoBehaviour
         }
     }
 
-    // === ФИКС FPS ===
     void OnFPSChanged(float v)
     {
         int idx = Mathf.Clamp(Mathf.RoundToInt(v), 0, fpsOptions.Length - 1);
@@ -590,9 +635,6 @@ public class SettingsMenu : MonoBehaviour
         int fps = fpsOptions[idx];
 
         Application.targetFrameRate = fps;
-
-        // Если выбрано "Unlimited", V-Sync обязан быть выключен, иначе он будет резать FPS по герцовке монитора.
-        // Если выбрано конкретное число, V-Sync тоже выключаем, чтобы он не перебивал наш лимит.
         QualitySettings.vSyncCount = 0;
 
         if (fpsText != null)

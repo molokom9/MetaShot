@@ -16,14 +16,19 @@ public class MainMenu : MonoBehaviour
         Credits
     }
 
-    // ✅ Класс для привязки Кнопки и Ссылки
     [System.Serializable]
     public class ButtonLink
     {
-        [Tooltip("Кнопка из UI")]
         public Button button;
-        [Tooltip("Ссылка, которая откроется при клике")]
         public string url = "https://example.com";
+    }
+
+    [System.Serializable]
+    public class SceneButtonLink
+    {
+        public Button button;
+        public string sceneName = "ZOMBIE_MODE";
+        public bool isZombieMode = false;
     }
 
     [Header("=== ПАНЕЛЬ ГЛАВНОГО МЕНЮ ===")]
@@ -35,13 +40,23 @@ public class MainMenu : MonoBehaviour
     public Button creditsButton;
     public Button quitButton;
 
+    [Header("=== ДОСТИЖЕНИЯ (МЕДАЛИ) ===")]
+    [Tooltip("Панель со списком медалей (изначально выключена)")]
+    public GameObject medalPanel;
+    [Tooltip("Кнопка 'Достижения' в главном меню")]
+    public Button medalButton;
+    [Tooltip("Кнопка 'Назад' на панели медалей")]
+    public Button medalBackButton;
+
     [Header("=== ВНЕШНИЕ ССЫЛКИ (КНОПКИ) ===")]
-    [Tooltip("Добавь сюда кнопки и ссылки. Сколько добавишь — столько и будет работать.")]
     public List<ButtonLink> linkButtons = new List<ButtonLink>();
+
+    [Header("=== КНОПКИ ПЕРЕХОДА В СЦЕНУ (БЕЗ СБРОСА СЕЙВА) ===")]
+    public List<SceneButtonLink> sceneButtons = new List<SceneButtonLink>();
 
     [Header("=== ВИД КНОПКИ CONTINUE (ОПЦИОНАЛЬНО) ===")]
     public TextMeshProUGUI continueButtonText;
-    public Color disabledTextColor = new Color(0.5f, 0.5f, 0.5f, 1f); // Серый цвет
+    public Color disabledTextColor = new Color(0.5f, 0.5f, 0.5f, 1f);
     private Color normalTextColor;
 
     [Header("=== ИМЯ СЦЕНЫ ИГРЫ ===")]
@@ -83,8 +98,6 @@ public class MainMenu : MonoBehaviour
     public GameObject introPanel;
     public TextMeshProUGUI introText;
     public GameObject pressAnyKeyText;
-
-    [Tooltip("Объект, который появляется вместе с панелью предыстории (после полного затемнения и паузы)")]
     public GameObject introExtraObject;
 
     [TextArea(5, 20)]
@@ -112,7 +125,6 @@ public class MainMenu : MonoBehaviour
     public float introBlackHoldDuration = 2.0f;
     public float introFadeInRevealDuration = 1.0f;
 
-    // === ВНУТРЕННИЕ ===
     private bool isConfirmOpen = false;
     private ConfirmAction currentConfirmAction = ConfirmAction.None;
 
@@ -126,6 +138,8 @@ public class MainMenu : MonoBehaviour
 
     void Start()
     {
+        GameSave.SetZombieMode(false);
+
         if (resetTimeScale)
             Time.timeScale = 1f;
 
@@ -141,6 +155,7 @@ public class MainMenu : MonoBehaviour
         if (introPanel != null) introPanel.SetActive(false);
         if (pressAnyKeyText != null) pressAnyKeyText.SetActive(false);
         if (introExtraObject != null) introExtraObject.SetActive(false);
+        if (medalPanel != null) medalPanel.SetActive(false);
 
         if (fadePanel != null)
         {
@@ -163,14 +178,15 @@ public class MainMenu : MonoBehaviour
         if (continueButtonText != null)
             normalTextColor = continueButtonText.color;
 
-        // Настройка кнопок
         if (continueButton != null) continueButton.onClick.AddListener(OnContinue);
         if (newGameButton != null) newGameButton.onClick.AddListener(OnNewGame);
         if (creditsButton != null) creditsButton.onClick.AddListener(OnCredits);
         if (quitButton != null) quitButton.onClick.AddListener(OnQuit);
+        if (medalButton != null) medalButton.onClick.AddListener(OnMedalButton);
+        if (medalBackButton != null) medalBackButton.onClick.AddListener(OnMedalBackButton);
 
-        // ✅ НАСТРОЙКА ВНЕШНИХ ССЫЛОК
         SetupLinkButtons();
+        SetupSceneButtons();
 
         if (confirmYesButton != null) confirmYesButton.onClick.AddListener(OnConfirmYes);
         if (confirmNoButton != null) confirmNoButton.onClick.AddListener(OnConfirmNo);
@@ -183,18 +199,16 @@ public class MainMenu : MonoBehaviour
             languageToggleButton.onClick.AddListener(ToggleIntroLanguage);
 
         UpdateLanguageLabel();
-
         UpdateContinueButtonState();
     }
 
-    // ✅ МЕТОД ДЛЯ ПРИВЯЗКИ ССЫЛОК К КНОПКАМ
     void SetupLinkButtons()
     {
         foreach (var link in linkButtons)
         {
             if (link != null && link.button != null && !string.IsNullOrEmpty(link.url))
             {
-                string url = link.url; // Локальная переменная, чтобы не замыкание
+                string url = link.url;
                 link.button.onClick.AddListener(() => OnLinkButtonClicked(url));
             }
         }
@@ -206,18 +220,79 @@ public class MainMenu : MonoBehaviour
         Application.OpenURL(url);
     }
 
+    void SetupSceneButtons()
+    {
+        foreach (var link in sceneButtons)
+        {
+            if (link != null && link.button != null && !string.IsNullOrEmpty(link.sceneName))
+            {
+                string sceneName = link.sceneName;
+                bool isZombie = link.isZombieMode;
+                link.button.onClick.AddListener(() => OnSceneButtonClicked(sceneName, isZombie));
+            }
+        }
+    }
+
+    void OnSceneButtonClicked(string sceneName, bool isZombie)
+    {
+        if (string.IsNullOrEmpty(sceneName)) return;
+
+        Debug.Log($"[MainMenu] Переход в сцену: {sceneName}. Зомби-режим: {isZombie}");
+
+        GameSave.SetZombieMode(isZombie);
+        StartCoroutine(FadeAndLoadScene(sceneName));
+    }
+
+    IEnumerator FadeAndLoadScene(string sceneName)
+    {
+        if (mainPanel != null) mainPanel.SetActive(false);
+
+        if (musicSource != null)
+        {
+            if (musicFadeCoroutine != null) StopCoroutine(musicFadeCoroutine);
+            musicFadeCoroutine = StartCoroutine(FadeOutMusic());
+        }
+
+        if (fadePanel != null)
+        {
+            fadePanel.SetActive(true);
+
+            if (fadeCanvasGroup == null)
+                fadeCanvasGroup = fadePanel.GetComponent<CanvasGroup>();
+            if (fadeCanvasGroup == null)
+                fadeCanvasGroup = fadePanel.AddComponent<CanvasGroup>();
+
+            fadeCanvasGroup.alpha = 0f;
+
+            float t = 0f;
+            while (t < fadeDuration)
+            {
+                t += Time.unscaledDeltaTime;
+                fadeCanvasGroup.alpha = Mathf.Clamp01(t / fadeDuration);
+                yield return null;
+            }
+            fadeCanvasGroup.alpha = 1f;
+            yield return new WaitForSecondsRealtime(0.15f);
+        }
+        else
+        {
+            yield return new WaitForSecondsRealtime(fadeDuration);
+        }
+
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(sceneName);
+    }
+
     void UpdateContinueButtonState()
     {
         if (continueButton == null) return;
 
         bool hasSave = GameSave.HasSave();
 
+        continueButton.gameObject.SetActive(hasSave);
         continueButton.interactable = hasSave;
-
         if (continueButtonText != null)
-        {
             continueButtonText.color = hasSave ? normalTextColor : disabledTextColor;
-        }
     }
 
     void ApplySavedGamma()
@@ -236,6 +311,16 @@ public class MainMenu : MonoBehaviour
 
     void Update()
     {
+        // === Esc для панели медалей (закрывает первой) ===
+        if (medalPanel != null && medalPanel.activeSelf && !isConfirmOpen)
+        {
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                OnMedalBackButton();
+                return;
+            }
+        }
+
         if (isConfirmOpen)
         {
             if (currentConfirmAction == ConfirmAction.NewGame ||
@@ -280,6 +365,22 @@ public class MainMenu : MonoBehaviour
                 }
             }
         }
+    }
+
+    // === МЕДАЛИ ===
+    void OnMedalButton()
+    {
+        if (mainPanel != null) mainPanel.SetActive(false);
+        if (medalPanel != null) medalPanel.SetActive(true);
+
+        if (MedalManager.Instance != null)
+            MedalManager.Instance.RefreshAll();
+    }
+
+    void OnMedalBackButton()
+    {
+        if (medalPanel != null) medalPanel.SetActive(false);
+        if (mainPanel != null) mainPanel.SetActive(true);
     }
 
     void OnContinue()

@@ -18,21 +18,29 @@ public class SaveData
 
 public static class GameSave
 {
-    public const string Key = "GameSave_v1";
+    private const string STORY_KEY = "GameSave_v1";
+    // ZOMBIE_KEY нам больше не нужен, зомби-режим вообще не сохраняется
 
     private static SaveData current = null;
     private static bool loaded = false;
 
-    // ============================================================
-    // ✅ ФЛАГ "НОВАЯ ИГРА"
-    // ============================================================
-    // Устанавливается при Delete(). Живёт N секунд.
-    // PlayerController и SavePoint смотрят на него и НЕ грузят старые данные.
     public static bool IsNewGamePending = false;
     public static float NewGamePendingUntil = 0f;
     private const float NEW_GAME_FLAG_DURATION = 5f;
 
-    public static bool HasSave() => PlayerPrefs.HasKey(Key);
+    // Хелпер для проверки режима
+    public static bool IsZombieModeActive()
+    {
+        return PlayerPrefs.GetInt("IsZombieModeActive", 0) == 1;
+    }
+
+    public static string Key => STORY_KEY;
+
+    public static bool HasSave()
+    {
+        if (IsZombieModeActive()) return false; // В зомби-режиме сейвов нет
+        return PlayerPrefs.HasKey(Key);
+    }
 
     public static void ResetCache()
     {
@@ -40,44 +48,22 @@ public static class GameSave
         current = null;
     }
 
-    // ============================================================
-    // ✅ ЖЁСТКОЕ УДАЛЕНИЕ ВСЕГО СОХРАНЕНИЯ
-    // ============================================================
     public static void Delete()
     {
-        Debug.Log($"[GameSave] Delete() START. HasSave = {HasSave()}");
+        if (IsZombieModeActive()) return; // В зомби-режиме ничего не удаляем
 
-        // Чистим текущий ключ
         PlayerPrefs.DeleteKey(Key);
-
-        // ✅ Чистим возможные старые ключи (если раньше были другие имена)
         PlayerPrefs.DeleteKey("GameSave");
         PlayerPrefs.DeleteKey("GameSave_v0");
         PlayerPrefs.DeleteKey("GameSave_v2");
         PlayerPrefs.DeleteKey("SaveData");
-
         PlayerPrefs.Save();
-
-        // Проверка — вдруг ключ не удалился
-        if (HasSave())
-        {
-            Debug.LogWarning("[GameSave] Ключ всё ещё существует! Повторная очистка...");
-            PlayerPrefs.DeleteKey(Key);
-            PlayerPrefs.Save();
-        }
-
         ResetCache();
 
-        // ✅ Ставим флаг «новая игра»
         IsNewGamePending = true;
         NewGamePendingUntil = Time.realtimeSinceStartup + NEW_GAME_FLAG_DURATION;
-
-        Debug.Log($"[GameSave] Delete() END. HasSave = {HasSave()}, IsNewGamePending = true (на {NEW_GAME_FLAG_DURATION}с)");
     }
 
-    // ============================================================
-    // ✅ ПРОВЕРКА ФЛАГА "НОВАЯ ИГРА"
-    // ============================================================
     public static bool CheckNewGamePending()
     {
         if (!IsNewGamePending) return false;
@@ -91,8 +77,10 @@ public static class GameSave
 
     public static SaveData Load()
     {
-        if (loaded) return current;
+        // ✅ САМОЕ ВАЖНОЕ: Если мы в зомби-режиме, НИКОГДА не грузим сейв!
+        if (IsZombieModeActive()) return null;
 
+        if (loaded) return current;
         loaded = true;
 
         if (!HasSave())
@@ -111,89 +99,56 @@ public static class GameSave
         try
         {
             current = JsonUtility.FromJson<SaveData>(json);
-
             if (current != null)
             {
-                if (current.touchedCheckpoints == null)
-                    current.touchedCheckpoints = new List<string>();
-                if (current.unlockedWeaponIds == null)
-                    current.unlockedWeaponIds = new List<string>();
-                if (current.ammoTypes == null)
-                    current.ammoTypes = new List<string>();
-                if (current.ammoValues == null)
-                    current.ammoValues = new List<int>();
+                if (current.touchedCheckpoints == null) current.touchedCheckpoints = new List<string>();
+                if (current.unlockedWeaponIds == null) current.unlockedWeaponIds = new List<string>();
+                if (current.ammoTypes == null) current.ammoTypes = new List<string>();
+                if (current.ammoValues == null) current.ammoValues = new List<int>();
             }
         }
-        catch
-        {
-            current = null;
-        }
+        catch { current = null; }
 
         return current;
     }
 
     public static bool IsCheckpointTouched(string id)
     {
+        if (IsZombieModeActive()) return false; // В зомби-режиме все чекпоинты чистые
         if (string.IsNullOrEmpty(id)) return false;
-
         SaveData d = Load();
         if (d == null || d.touchedCheckpoints == null) return false;
         return d.touchedCheckpoints.Contains(id);
     }
 
-    public static void SaveGame(string checkpointId,
-                                PlayerHealth health,
-                                PlayerController pc,
-                                WeaponManager weaponManager,
-                                List<string> unlockedIds)
+    public static void SaveGame(string checkpointId, PlayerHealth health, PlayerController pc, WeaponManager weaponManager, List<string> unlockedIds)
     {
+        // ✅ В зомби-режиме НЕ СОХРАНЯЕМСЯ
+        if (IsZombieModeActive()) return;
+
         SaveData data = new SaveData();
-
-        if (health != null)
-        {
-            data.health = health.GetHealth();
-            data.maxHealth = health.GetMaxHealth();
-        }
-
-        if (pc != null)
-        {
-            Vector3 p = pc.transform.position;
-            data.posX = p.x;
-            data.posY = p.y;
-            data.posZ = p.z;
-            data.rotY = pc.transform.eulerAngles.y;
-        }
-
-        if (weaponManager != null)
-        {
-            foreach (var kv in weaponManager.ammoByType)
-            {
-                data.ammoTypes.Add(kv.Key);
-                data.ammoValues.Add(kv.Value);
-            }
-        }
-
-        if (unlockedIds != null)
-            data.unlockedWeaponIds = new List<string>(unlockedIds);
+        if (health != null) { data.health = health.GetHealth(); data.maxHealth = health.GetMaxHealth(); }
+        if (pc != null) { Vector3 p = pc.transform.position; data.posX = p.x; data.posY = p.y; data.posZ = p.z; data.rotY = pc.transform.eulerAngles.y; }
+        if (weaponManager != null) { foreach (var kv in weaponManager.ammoByType) { data.ammoTypes.Add(kv.Key); data.ammoValues.Add(kv.Value); } }
+        if (unlockedIds != null) data.unlockedWeaponIds = new List<string>(unlockedIds);
 
         SaveData old = Load();
-        if (old != null && old.touchedCheckpoints != null)
-            data.touchedCheckpoints = new List<string>(old.touchedCheckpoints);
-
-        if (!string.IsNullOrEmpty(checkpointId) && !data.touchedCheckpoints.Contains(checkpointId))
-            data.touchedCheckpoints.Add(checkpointId);
+        if (old != null && old.touchedCheckpoints != null) data.touchedCheckpoints = new List<string>(old.touchedCheckpoints);
+        if (!string.IsNullOrEmpty(checkpointId) && !data.touchedCheckpoints.Contains(checkpointId)) data.touchedCheckpoints.Add(checkpointId);
 
         string json = JsonUtility.ToJson(data);
         PlayerPrefs.SetString(Key, json);
         PlayerPrefs.Save();
-
         current = data;
         loaded = true;
-
-        // ✅ Если что-то сохранилось — значит новая игра уже не «чистая», снимаем флаг
         IsNewGamePending = false;
+    }
 
-        Debug.Log($"[GameSave] Сохранено. Чекпоинтов: {data.touchedCheckpoints.Count} " +
-                  $"({string.Join(", ", data.touchedCheckpoints)})");
+    public static void SetZombieMode(bool isZombie)
+    {
+        PlayerPrefs.SetInt("IsZombieModeActive", isZombie ? 1 : 0);
+        PlayerPrefs.Save();
+        ResetCache();
+        Debug.Log($"[GameSave] Режим: {(isZombie ? "ЗОМБИ (сейвы отключены)" : "СЮЖЕТ (сейвы работают)")}");
     }
 }
